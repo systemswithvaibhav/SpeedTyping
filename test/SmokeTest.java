@@ -1,4 +1,6 @@
 import java.awt.GraphicsEnvironment;
+import java.awt.Window;
+import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.WindowEvent;
 import java.awt.event.WindowFocusListener;
@@ -6,6 +8,7 @@ import java.io.File;
 import java.util.HashSet;
 import java.util.Set;
 import javax.imageio.ImageIO;
+import javax.swing.JFrame;
 import javax.swing.SwingUtilities;
 
 /**
@@ -35,6 +38,7 @@ public class SmokeTest {
 				window.setVisible(true);
 			});
 			onEdt(SmokeTest::menuAndOptions);
+			fullScreenDuringPlay();
 			onEdt(SmokeTest::pauseMenu);
 			onEdt(SmokeTest::playEveryLevelOnBeginner);
 			onEdt(SmokeTest::levelsGetNewKeysEachTime);
@@ -168,13 +172,41 @@ public class SmokeTest {
 		check(window.toastsShowing() > 0, "trophy banners pop up");
 	}
 
+	static void loseFocus(Window next) {
+		for (WindowFocusListener listener : window.getWindowFocusListeners()) {
+			listener.windowLostFocus(new WindowEvent(window, WindowEvent.WINDOW_LOST_FOCUS, next));
+		}
+	}
+
+	static void fullScreenDuringPlay() throws Exception {
+		onEdt(() -> {
+			window.startLevel(1);
+			boolean full = window.isFullscreen();
+			window.pressKey(KeyEvent.VK_F11);
+			check(window.isFullscreen() != full, "F11 changes the display mode");
+			// Deliver the second focus loss between the two display changes' queued callbacks.
+			SwingUtilities.invokeLater(() -> loseFocus(null));
+			window.handleKey(new KeyEvent(window, KeyEvent.KEY_PRESSED, 0, InputEvent.ALT_DOWN_MASK,
+					KeyEvent.VK_ENTER, '\n'));
+			check(window.isFullscreen() == full, "Alt+Enter switches back");
+		});
+		onEdt(() -> {
+			check(!window.currentLevel().isPaused(), "two quick display changes keep the level running");
+			window.toggleFullscreen();
+			JFrame other = new JFrame();
+			try {
+				loseFocus(other);
+				check(window.currentLevel().isPaused(), "switching to another window still pauses the level");
+			} finally {
+				other.dispose();
+				window.toggleFullscreen();
+			}
+		});
+	}
+
 	static void pauseMenu() throws Exception {
 		window.startLevel(1);
 		LevelScene level = window.currentLevel();
-		window.toggleFullscreen();
-		window.advance(0.1);
-		check(!level.isPaused(), "toggling fullscreen during a level does not pause it");
-		window.toggleFullscreen();
 		window.typeChar(level.keys().get(0));
 		window.advance(0.1);
 		double x = level.runnerX();
@@ -332,9 +364,7 @@ public class SmokeTest {
 		window.advance(5);
 		check(!level.isFinished(), "the chaser needs time to catch up");
 		shot("boss-chase");
-		for (WindowFocusListener listener : window.getWindowFocusListeners()) {
-			listener.windowLostFocus(new WindowEvent(window, WindowEvent.WINDOW_LOST_FOCUS));
-		}
+		loseFocus(null);
 		window.advance(10);
 		check(!level.isFinished(), "losing window focus stops the chaser");
 		shot("boss-paused");

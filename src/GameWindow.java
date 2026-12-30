@@ -62,7 +62,7 @@ class GameWindow extends JFrame {
 	private final Timer frameTimer = new Timer(15, e -> frame());
 	private long lastFrame;
 	private boolean fullscreen;
-	private boolean switchingDisplayMode;
+	private int pendingDisplayChanges;
 	private Rectangle windowedBounds;
 	private final transient Set<Integer> pauseKeysDown = new HashSet<>();
 
@@ -141,9 +141,23 @@ class GameWindow extends JFrame {
 			@Override
 			public void windowLostFocus(WindowEvent e) {
 				pauseKeysDown.clear();
-				if (currentLevel != null && !switchingDisplayMode) {
-					currentLevel.pause();
+				if (currentLevel == null) {
+					return;
 				}
+				if (pendingDisplayChanges == 0 || e.getOppositeWindow() != null) {
+					currentLevel.pause();
+					return;
+				}
+				// Another application and a rebuilt window can both report a null destination.
+				// Give the new window a moment to regain focus, then check the same run.
+				LevelScene level = currentLevel;
+				Timer checkFocus = new Timer(200, event -> {
+					if (currentLevel == level && pendingDisplayChanges == 0 && isShowing() && !isFocused()) {
+						level.pause();
+					}
+				});
+				checkFocus.setRepeats(false);
+				checkFocus.start();
 			}
 		});
 		KeyboardFocusManager.getCurrentKeyboardFocusManager().addKeyEventDispatcher(keyDispatcher);
@@ -336,7 +350,8 @@ class GameWindow extends JFrame {
 	// 2. applyDisplayMode me update:
 	private void applyDisplayMode(boolean full) {
 		boolean wasVisible = isVisible();
-		switchingDisplayMode = true;
+		// A second toggle can run before the first one's focus events have arrived.
+		pendingDisplayChanges++;
 		try {
 			if (isDisplayable()) {
 				if (!fullscreen) {
@@ -368,7 +383,7 @@ class GameWindow extends JFrame {
 				toFront();
 			}
 		} finally {
-			SwingUtilities.invokeLater(() -> switchingDisplayMode = false);
+			SwingUtilities.invokeLater(() -> pendingDisplayChanges--);
 		}
 	}
 
